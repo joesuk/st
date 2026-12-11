@@ -137,7 +137,6 @@ static const char *colorname[] = {
 	"#ebdbb2", /* 259 -> fg */
 };
 
-
 /*
  * Default colors (colorname index)
  * foreground, background, cursor, reverse cursor

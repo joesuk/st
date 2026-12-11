@@ -75,6 +75,8 @@ static void zoom(const Arg *);
 static void zoomabs(const Arg *);
 static void zoomreset(const Arg *);
 static void ttysend(const Arg *);
+static void scrollup(const Arg *);
+static void scrolldown(const Arg *);
 
 /* config.h for applying patches and the configuration. */
 #include "config.h"
@@ -723,6 +725,8 @@ setsel(char *str, Time t)
 	XSetSelectionOwner(xw.dpy, XA_PRIMARY, xw.win, t);
 	if (XGetSelectionOwner(xw.dpy, XA_PRIMARY) != xw.win)
 		selclear();
+	/* selecting text also copies it to the clipboard */
+	clipcopy(NULL);
 }
 
 void
@@ -1973,6 +1977,40 @@ int
 match(uint mask, uint state)
 {
 	return mask == XK_ANY_MOD || mask == (state & ~ignoremod);
+}
+
+/*
+ * Scrollback bindings.  The history buffer only ever receives lines that
+ * scrolled off the primary screen, so on the alternate screen (vim, less,
+ * codex, claude's fullscreen renderer, ...) there is nothing to scroll back
+ * to.  Hand the keypress to the application instead and let it scroll its
+ * own viewport: .i < 0 sends Page Up/Down, otherwise Up/Down.
+ */
+static void
+altscroll(const Arg *a, KeySym line, KeySym page)
+{
+	char *seq = kmap(a->i < 0 ? page : line, 0);
+
+	if (seq)
+		ttywrite(seq, strlen(seq), 1);
+}
+
+void
+scrollup(const Arg *a)
+{
+	if (tisaltscreen())
+		altscroll(a, XK_Up, XK_Prior);
+	else
+		kscrollup(a);
+}
+
+void
+scrolldown(const Arg *a)
+{
+	if (tisaltscreen())
+		altscroll(a, XK_Down, XK_Next);
+	else
+		kscrolldown(a);
 }
 
 char*

@@ -1082,6 +1082,12 @@ tswapscreen(void)
 	tfulldirt();
 }
 
+int
+tisaltscreen(void)
+{
+	return IS_SET(MODE_ALTSCREEN);
+}
+
 void
 kscrolldown(const Arg* a)
 {
@@ -1853,7 +1859,9 @@ csihandle(void)
 		tsetattr(csiescseq.arg, csiescseq.narg);
 		break;
 	case 'n': /* DSR – Device Status Report (cursor position) */
-		if (csiescseq.arg[0] == 6) {
+		if (csiescseq.arg[0] == 5) { /* status report: "OK" (nvim waits for this) */
+			ttywrite("\033[0n", sizeof("\033[0n") - 1, 0);
+		} else if (csiescseq.arg[0] == 6) {
 			len = snprintf(buf, sizeof(buf), "\033[%i;%iR",
 					term.c.y+1, term.c.x+1);
 			ttywrite(buf, len, 0);

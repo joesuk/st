@@ -190,6 +190,7 @@ static void expose(XEvent *);
 static void visibility(XEvent *);
 static void unmap(XEvent *);
 static void kpress(XEvent *);
+static void krelease(XEvent *);
 static void cmessage(XEvent *);
 static void resize(XEvent *);
 static void focus(XEvent *);
@@ -213,6 +214,7 @@ static void usage(void);
 
 static void (*handler[LASTEvent])(XEvent *) = {
 	[KeyPress] = kpress,
+	[KeyRelease] = krelease,
 	[ClientMessage] = cmessage,
 	[ConfigureNotify] = resize,
 	[VisibilityNotify] = visibility,
@@ -521,6 +523,13 @@ bpress(XEvent *e)
 
 	if (1 <= btn && btn <= 11)
 		buttons |= 1 << (btn-1);
+
+	/* Ctrl+click on a URL opens it, even when the app grabs the mouse */
+	if (btn == Button1 && (e->xbutton.state & ControlMask) &&
+	    followurl(evrow(e), evcol(e))) {
+		unhighlighturls();
+		return;
+	}
 
 	if (IS_SET(MODE_MOUSE) && !(e->xbutton.state & forcemousemod)) {
 		mousereport(e);
@@ -1674,7 +1683,7 @@ xdrawglyphfontspecs(const XftGlyphFontSpec *specs, Glyph base, int len, int x, i
 	}
 
 	/* Render underline and strikethrough. */
-	if (base.mode & ATTR_UNDERLINE) {
+	if (base.mode & (ATTR_UNDERLINE | ATTR_URL)) {
 		XftDrawRect(xw.draw, fg, winx, winy + dc.font.ascent + 1,
                 width, 1);
 	}
@@ -2068,6 +2077,15 @@ kmap(KeySym k, uint state)
 }
 
 void
+krelease(XEvent *ev)
+{
+	KeySym ksym = XLookupKeysym(&ev->xkey, 0);
+
+	if (ksym == XK_Control_L || ksym == XK_Control_R)
+		unhighlighturls();
+}
+
+void
 kpress(XEvent *ev)
 {
 	XKeyEvent *e = &ev->xkey;
@@ -2082,6 +2100,10 @@ kpress(XEvent *ev)
 
 	if (IS_SET(MODE_KBDLOCK))
 		return;
+
+	ksym = XLookupKeysym(e, 0);
+	if (ksym == XK_Control_L || ksym == XK_Control_R)
+		highlighturls();
 
 reallocbuf:
 	if (critical > 0)

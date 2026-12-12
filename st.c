@@ -661,6 +661,167 @@ getsel(void)
 	return str;
 }
 
+/* OSC 8 hyperlinks: glyphs store an index into this ring of URIs */
+#define LINKMAX 4096
+static char *links[LINKMAX + 1];  /* links[0] unused: 0 means no link */
+static uint32_t linklast;
+
+static uint32_t
+linkadd(const char *uri)
+{
+	uint32_t i;
+
+	if (!*uri)
+		return 0;
+	for (i = 1; i <= LINKMAX; i++)
+		if (links[i] && !strcmp(links[i], uri))
+			return i;
+	linklast = linklast % LINKMAX + 1;
+	free(links[linklast]);
+	links[linklast] = xstrdup(uri);
+	return linklast;
+}
+
+static const char *
+linkget(uint32_t id)
+{
+	return (id > 0 && id <= LINKMAX) ? links[id] : NULL;
+}
+
+/* clickurl: Ctrl highlights URLs on screen, Ctrl+click opens one */
+static const char urlchars[] =
+	"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+	"0123456789-._~:/?#@!$&'*+,;=%()[]";
+static const char *urlprefixes[] = { "https://", "http://", NULL };
+
+/* Copy screen row y into buf as ASCII; other runes become spaces. */
+static void
+urlrowstr(int y, char *buf)
+{
+	Line line = TLINE(y);
+	int x;
+
+	for (x = 0; x < term.col; x++)
+		buf[x] = (line[x].u > ' ' && line[x].u < 127) ? line[x].u : ' ';
+	buf[term.col] = '\0';
+}
+
+/* Find the next URL in buf at or after from; set its [start, end). */
+static int
+urlnext(const char *buf, int from, int *start, int *end)
+{
+	const char *m, *best = NULL;
+	int i, e;
+
+	for (i = 0; urlprefixes[i]; i++) {
+		m = strstr(buf + from, urlprefixes[i]);
+		if (m && (!best || m < best))
+			best = m;
+	}
+	if (!best)
+		return 0;
+	*start = best - buf;
+	for (e = *start; buf[e] && strchr(urlchars, buf[e]); e++)
+		;
+	/* drop trailing punctuation and an unbalanced closing bracket */
+	while (e > *start && strchr(".,;:!?'", buf[e-1]))
+		e--;
+	if (e > *start && (buf[e-1] == ')' || buf[e-1] == ']')) {
+		int open = 0, close = 0, k;
+		for (k = *start; k < e; k++) {
+			open += buf[k] == '(' || buf[k] == '[';
+			close += buf[k] == ')' || buf[k] == ']';
+		}
+		if (close > open)
+			e--;
+	}
+	*end = e;
+	return 1;
+}
+
+void
+highlighturls(void)
+{
+	char *buf = xmalloc(term.col + 1);
+	int y, x, s, e;
+
+	for (y = 0; y < term.row; y++) {
+		for (x = 0; x < term.col; x++) {
+			if (linkget(TLINE(y)[x].link)) {
+				TLINE(y)[x].mode |= ATTR_URL;
+				tsetdirt(y, y);
+			}
+		}
+		urlrowstr(y, buf);
+		for (x = 0; urlnext(buf, x, &s, &e); x = e > s ? e : s + 1) {
+			for (int c = s; c < e; c++)
+				TLINE(y)[c].mode |= ATTR_URL;
+			tsetdirt(y, y);
+		}
+	}
+	free(buf);
+}
+
+void
+unhighlighturls(void)
+{
+	int y, x;
+
+	for (y = 0; y < term.row; y++) {
+		for (x = 0; x < term.col; x++) {
+			if (TLINE(y)[x].mode & ATTR_URL) {
+				TLINE(y)[x].mode &= ~ATTR_URL;
+				tsetdirt(y, y);
+			}
+		}
+	}
+}
+
+static void
+openurl(const char *url)
+{
+	pid_t pid;
+
+	if ((pid = fork()) == 0) {
+		if (fork() == 0) {
+			setsid();
+			execlp("xdg-open", "xdg-open", url, NULL);
+		}
+		_exit(0);
+	}
+	if (pid > 0)
+		waitpid(pid, NULL, 0);
+}
+
+/* Open the link or URL under (row, col); return 1 if there was one. */
+int
+followurl(int row, int col)
+{
+	char *buf;
+	const char *link;
+	int x, s, e, found = 0;
+
+	if (row < 0 || row >= term.row || col < 0 || col >= term.col)
+		return 0;
+	if ((link = linkget(TLINE(row)[col].link))) {
+		openurl(link);
+		return 1;
+	}
+	buf = xmalloc(term.col + 1);
+	urlrowstr(row, buf);
+	for (x = 0; urlnext(buf, x, &s, &e); x = e > s ? e : s + 1) {
+		if (s <= col && col < e) {
+			buf[e] = '\0';
+			found = 1;
+			break;
+		}
+	}
+	if (found)
+		openurl(buf + s);
+	free(buf);
+	return found;
+}
+
 void
 selclear(void)
 {
@@ -1344,6 +1505,7 @@ tclearregion(int x1, int y1, int x2, int y2)
 			gp->fg = term.c.attr.fg;
 			gp->bg = term.c.attr.bg;
 			gp->mode = 0;
+			gp->link = 0;
 			gp->u = ' ';
 		}
 	}
@@ -2006,6 +2168,17 @@ strhandle(void)
 		case 2:
 			if (narg > 1)
 				xsettitle(strescseq.args[1]);
+			return;
+		case 8: /* hyperlink: OSC 8 ; params ; URI ST */
+			if (narg > 2) {
+				/* strparse split the URI on ';'; put them back */
+				for (p = strescseq.args[2]; p < strescseq.buf + strescseq.len; p++)
+					if (*p == '\0')
+						*p = ';';
+				term.c.attr.link = linkadd(strescseq.args[2]);
+			} else {
+				term.c.attr.link = 0;
+			}
 			return;
 		case 52: /* manipulate selection data */
 			if (narg > 2 && allowwindowops) {

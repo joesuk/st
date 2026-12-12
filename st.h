@@ -36,6 +36,7 @@ enum glyph_attribute {
 	ATTR_WDUMMY     = 1 << 10,
 	ATTR_BOXDRAW    = 1 << 11,
 	ATTR_LIGA       = 1 << 12,
+	ATTR_URL        = 1 << 14,
 	ATTR_BOLD_FAINT = ATTR_BOLD | ATTR_FAINT,
 };
 
@@ -68,6 +69,7 @@ typedef struct {
 	ushort mode;      /* attribute flags */
 	uint32_t fg;      /* foreground  */
 	uint32_t bg;      /* background  */
+	uint32_t link;    /* OSC 8 hyperlink id, 0 = none */
 } Glyph;
 
 typedef Glyph *Line;
@@ -113,6 +115,10 @@ void selstart(int, int, int);
 void selextend(int, int, int, int);
 int selected(int, int);
 char *getsel(void);
+
+void highlighturls(void);
+void unhighlighturls(void);
+int followurl(int, int);
 
 size_t utf8encode(Rune, char *);
 

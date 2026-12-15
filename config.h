@@ -123,8 +123,10 @@ float lightalpha = 1.0;
 static const char *lightcolors[] = {
 	"#f5eaf5", "#752e39", "#244b2c", "#163622",
 	"#5c337f", "#682f56", "#364946", "#493f47",
-	"#493f47", "#752e39", "#244b2c", "#163622",
-	"#5c337f", "#682f56", "#364946", "#493f47",
+	/* 8-15: distinct hues for syntax highlighting, each >= 4.5:1 on the
+	 * background; 8 is a dim grey, 15 an emphasised foreground */
+	"#6f6470", "#b02a37", "#287030", "#8a5800",
+	"#2a5cb0", "#9a2e8f", "#0e6e72", "#2a2228",
 	"#493f47", "#f5eaf5", "#f5eaf5", "#493f47",
 };
 static const char *darkcolors[] = {

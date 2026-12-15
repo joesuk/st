@@ -1653,13 +1653,14 @@ darkgrey(unsigned int c)
 
 /*
  * Light mode: dark prompt backgrounds (Claude Code, or Codex started while
- * the window was dark) become the light prompt
- * color, and text colors a program hard-coded are folded onto the palette's
- * inks so they stay readable on the light background. White and navy (tmux's
- * status bar) are left alone. Ink on a dark background is lightened.
+ * the window was dark) become the light prompt color, and text colors a
+ * program hard-coded on the default or prompt background are folded onto the
+ * palette's inks so they stay readable. Text on any other background the
+ * program picked (lightline, tmux's status bar) is left alone, as are white
+ * and navy. Ink on a dark background is lightened.
  */
 static void
-lightadjust(Color **fg, Color **bg, int fgink, uint32_t basefg,
+lightadjust(Color **fg, Color **bg, int fgink, int bgink, uint32_t basefg,
             Color *adjfg, Color *adjbg, Color *inkfg)
 {
 	unsigned int c = rgb24(*bg), f;
@@ -1675,6 +1676,12 @@ lightadjust(Color **fg, Color **bg, int fgink, uint32_t basefg,
 			*fg = *bg;
 			return;
 		}
+	} else if (bgink) {
+		/*
+		 * Any other background a program picked itself (lightline,
+		 * tmux's status bar): its text colors were chosen for it.
+		 */
+		return;
 	}
 
 	f = rgb24(*fg);
@@ -1829,7 +1836,7 @@ xdrawglyphfontspecs(const XftGlyphFontSpec *specs, Glyph base, int len, int x, i
 		fg = bg;
 
 	if (lightmode && !IS_SET(MODE_REVERSE))
-		lightadjust(&fg, &bg, fgink, base.fg, &adjfg, &adjbg, &inkfg);
+		lightadjust(&fg, &bg, fgink, bgink, base.fg, &adjfg, &adjbg, &inkfg);
 
 	/* Intelligent cleaning up of the borders. */
 	if (x == 0) {

@@ -1741,33 +1741,21 @@ xdrawglyphfontspecs(const XftGlyphFontSpec *specs, Glyph base, int len, int x, i
 	bgink = IS_TRUECOL(base.bg) || BETWEEN(base.bg, 16, 255);
 
 	/*
-	 * Codex paints its prompt and history on e4e4e4/f4f4f4 or eeeeee/f9f9f9
-	 * (picked from the terminal background it detected). Use the light
-	 * prompt color, or 238/239 in dark mode. Text that matched the old
-	 * background follows it; in dark mode text that would be unreadable on
-	 * the new one falls back to the default foreground.
+	 * Light mode: Codex paints its prompt and history on e4e4e4/f4f4f4 or
+	 * eeeeee/f9f9f9 (picked from the terminal background it detected); use
+	 * the light prompt color, and text that matched the old background
+	 * follows it. Dark mode draws whatever Codex chose, unchanged.
 	 */
-	if (base.bg != defaultbg && !IS_SET(MODE_REVERSE)) {
+	if (lightmode && base.bg != defaultbg && !IS_SET(MODE_REVERSE)) {
 		c = rgb24(bg);
-		t = (c == 0xe4e4e4 || c == 0xf4f4f4) ? 238 :
-		    (c == 0xeeeeee || c == 0xf9f9f9) ? 239 : 0;
-		if (t) {
-			if (lightmode) {
-				XRenderColor pc;
-				Color tmp;
-				XftColorAllocName(xw.dpy, xw.vis, xw.cmap, lightprompt, &tmp);
-				pc = tmp.color;
-				bg = mkcolor(&adjbg, pc);
-			} else {
-				bg = mkcolor(&adjbg, dc.col[t].color);
-			}
+		if (c == 0xe4e4e4 || c == 0xf4f4f4 ||
+		    c == 0xeeeeee || c == 0xf9f9f9) {
+			Color tmp;
+			XftColorAllocName(xw.dpy, xw.vis, xw.cmap, lightprompt, &tmp);
+			bg = mkcolor(&adjbg, tmp.color);
 			bgink = 0;
 			if (rgb24(fg) == c) {
 				fg = bg;
-				fgink = 0;
-			} else if (!lightmode &&
-			    luminance(fg) + 0.05 < 4.5 * (luminance(bg) + 0.05)) {
-				fg = &dc.col[defaultfg];
 				fgink = 0;
 			}
 		}

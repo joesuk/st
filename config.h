@@ -112,13 +112,13 @@ float alphaOffset = 0.0;
 float alphaUnfocus;
 
 /*
- * Two palettes; Alt+Shift+L flips the current window between them. Light is
- * the default and opaque, dark is Gruvbox at the alpha above. Entries 0-15
+ * Two palettes; Alt+Shift+L flips the current window between them. Dark
+ * (Gruvbox, at the alpha above) is the default; light is opaque. Entries 0-15
  * are the ANSI colors, then cursor, reverse cursor, background, foreground.
  * In light mode x.c also folds other programs' hard-coded colors onto these
  * inks (see lightadjust() in x.c).
  */
-int lightmode = 1;
+int lightmode = 0;
 float lightalpha = 1.0;
 static const char *lightcolors[] = {
 	"#f5eaf5", "#752e39", "#244b2c", "#163622",

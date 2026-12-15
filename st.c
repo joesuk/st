@@ -230,6 +230,8 @@ static ssize_t xwrite(int, const char *, size_t);
 static Term term;
 static Selection sel;
 static CSIEscape csiescseq;
+/* Mode 2031: the program wants to hear when light/dark mode flips */
+static int themereport;
 static STREscape strescseq;
 static int iofd = 1;
 static int cmdfd;
@@ -1821,6 +1823,9 @@ tsetmode(int priv, int set, const int *args, int narg)
 			case 2004: /* 2004: bracketed paste mode */
 				xsetmode(set, MODE_BRCKTPASTE);
 				break;
+			case 2031: /* report light/dark flips (themechanged) */
+				themereport = set;
+				break;
 			/* Not implemented mouse modes. See comments there. */
 			case 1001: /* mouse highlight mode; can hang the
 				      terminal by design when implemented. */
@@ -2041,13 +2046,29 @@ csihandle(void)
 		tsetattr(csiescseq.arg, csiescseq.narg);
 		break;
 	case 'n': /* DSR – Device Status Report (cursor position) */
-		if (csiescseq.arg[0] == 5) { /* status report: "OK" (nvim waits for this) */
+		if (csiescseq.priv && csiescseq.arg[0] == 996) {
+			/* color scheme query: 1 dark, 2 light */
+			len = snprintf(buf, sizeof(buf), "\033[?997;%dn",
+					lightmode ? 2 : 1);
+			ttywrite(buf, len, 0);
+		} else if (csiescseq.priv) {
+			break;
+		} else if (csiescseq.arg[0] == 5) { /* status report: "OK" (nvim waits for this) */
 			ttywrite("\033[0n", sizeof("\033[0n") - 1, 0);
 		} else if (csiescseq.arg[0] == 6) {
 			len = snprintf(buf, sizeof(buf), "\033[%i;%iR",
 					term.c.y+1, term.c.x+1);
 			ttywrite(buf, len, 0);
 		}
+		break;
+	case '$': /* DECRQM -- Request mode; only 2031 is reported */
+		if (!csiescseq.priv || csiescseq.mode[1] != 'p')
+			goto unknown;
+		/* 1 set, 2 reset, 0 not recognized */
+		len = snprintf(buf, sizeof(buf), "\033[?%d;%d$y",
+				csiescseq.arg[0], csiescseq.arg[0] == 2031 ?
+				(themereport ? 1 : 2) : 0);
+		ttywrite(buf, len, 0);
 		break;
 	case 'r': /* DECSTBM -- Set Scrolling Region */
 		if (csiescseq.priv) {
@@ -2681,6 +2702,7 @@ eschandle(uchar ascii)
 		xloadcols();
 		xsetmode(0, MODE_HIDE);
 		xsetmode(0, MODE_BRCKTPASTE);
+		themereport = 0;
 		break;
 	case '=': /* DECPAM -- Application keypad */
 		xsetmode(1, MODE_APPKEYPAD);
@@ -3044,3 +3066,16 @@ redraw(void)
 	draw();
 }
 
+
+/* Light/dark mode flipped: tell a program that asked (mode 2031). */
+void
+themechanged(void)
+{
+	char buf[16];
+	int len;
+
+	if (!themereport)
+		return;
+	len = snprintf(buf, sizeof(buf), "\033[?997;%dn", lightmode ? 2 : 1);
+	ttywrite(buf, len, 0);
+}

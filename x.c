@@ -356,6 +356,7 @@ togglelight(const Arg *arg)
 	setpalette();
 	xloadcols();
 	redraw();
+	themechanged();
 }
 
 void

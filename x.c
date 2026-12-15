@@ -1640,7 +1640,20 @@ inkindex(const Color *c)
 }
 
 /*
- * Light mode: Claude Code's dark prompt backgrounds become the light prompt
+ * A neutral dark grey (0x30-0x60): what Claude Code (3a3a3a/444444/4e4e4e)
+ * and Codex started in a dark window (e.g. 414141) paint their prompts on.
+ */
+static int
+darkgrey(unsigned int c)
+{
+	int r = c >> 16 & 0xff, g = c >> 8 & 0xff, b = c & 0xff;
+
+	return BETWEEN(r, 0x30, 0x60) && abs(r - g) <= 2 && abs(r - b) <= 2;
+}
+
+/*
+ * Light mode: dark prompt backgrounds (Claude Code, or Codex started while
+ * the window was dark) become the light prompt
  * color, and text colors a program hard-coded are folded onto the palette's
  * inks so they stay readable on the light background. White and navy (tmux's
  * status bar) are left alone. Ink on a dark background is lightened.
@@ -1655,7 +1668,7 @@ lightadjust(Color **fg, Color **bg, int fgink, uint32_t basefg,
 	XRenderColor rc;
 
 	if (*bg != &dc.col[defaultbg] &&
-	    (c == 0x3a3a3a || c == 0x444444 || c == 0x4e4e4e)) {
+	    darkgrey(c)) {
 		XftColorAllocName(xw.dpy, xw.vis, xw.cmap, lightprompt, &tmp);
 		*bg = mkcolor(adjbg, tmp.color);
 		if (rgb24(*fg) == c) {

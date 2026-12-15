@@ -71,6 +71,7 @@ static void clippaste(const Arg *);
 static void numlock(const Arg *);
 static void selpaste(const Arg *);
 static void changealpha(const Arg *);
+static void togglelight(const Arg *);
 static void zoom(const Arg *);
 static void zoomabs(const Arg *);
 static void zoomreset(const Arg *);
@@ -329,6 +330,32 @@ changealpha(const Arg *arg)
 
     xloadcols();
     redraw();
+}
+
+/* Copy the light or dark palette from config.h into colorname. */
+static void
+setpalette(void)
+{
+	const char **p = lightmode ? lightcolors : darkcolors;
+	int i;
+
+	for (i = 0; i < 16; i++)
+		colorname[i] = p[i];
+	for (i = 0; i < 4; i++)
+		colorname[256 + i] = p[16 + i];
+}
+
+static float darkalpha = -1;
+
+void
+togglelight(const Arg *arg)
+{
+	lightmode = !lightmode;
+	alpha = lightmode ? lightalpha : darkalpha;
+	alphaUnfocus = clamp(alpha - alphaOffset, 0.0, 1.0);
+	setpalette();
+	xloadcols();
+	redraw();
 }
 
 void
@@ -1558,6 +1585,113 @@ xmakeglyphfontspecs(XftGlyphFontSpec *specs, const Glyph *glyphs, int len, int x
 	return numspecs;
 }
 
+static unsigned int
+rgb24(const Color *c)
+{
+	return (c->color.red >> 8) << 16 | (c->color.green >> 8) << 8 |
+	       c->color.blue >> 8;
+}
+
+static double
+srgblin(unsigned short c16)
+{
+	double c = (c16 >> 8) / 255.0;
+
+	return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
+}
+
+/* Relative luminance (WCAG) */
+static double
+luminance(const Color *c)
+{
+	return 0.2126 * srgblin(c->color.red) + 0.7152 * srgblin(c->color.green) +
+	       0.0722 * srgblin(c->color.blue);
+}
+
+static Color *
+mkcolor(Color *dst, XRenderColor rc)
+{
+	rc.alpha = 0xffff;
+	XftColorAllocValue(xw.dpy, xw.vis, xw.cmap, &rc, dst);
+	return dst;
+}
+
+/*
+ * Ink for a color some program hard-coded (truecolor or 256-color): keep it
+ * if it already is one of inks 1-7, otherwise pick the ink of its hue, or the
+ * plain foreground (7) for greys.
+ */
+static int
+inkindex(const Color *c)
+{
+	int r = c->color.red >> 8, g = c->color.green >> 8, b = c->color.blue >> 8;
+	int p = MAX(r, MAX(g, b)), d = p - MIN(r, MIN(g, b)), i;
+
+	for (i = 1; i <= 7; i++)
+		if (rgb24(c) == rgb24(&dc.col[i]))
+			return -1;
+	if (d < 16)
+		return 7;
+	if (p == r)
+		return 3 * (g - b) >= d ? 3 : (b > g ? 5 : 1);
+	if (p == g)
+		return 2 * (b - r) >= d ? 6 : 2;
+	return 3 * (r - g) >= 2 * d ? 5 : (3 * (g - r) >= 2 * d ? 6 : 4);
+}
+
+/*
+ * Light mode: Claude Code's dark prompt backgrounds become the light prompt
+ * color, and text colors a program hard-coded are folded onto the palette's
+ * inks so they stay readable on the light background. White and navy (tmux's
+ * status bar) are left alone. Ink on a dark background is lightened.
+ */
+static void
+lightadjust(Color **fg, Color **bg, int fgink, uint32_t basefg,
+            Color *adjfg, Color *adjbg, Color *inkfg)
+{
+	unsigned int c = rgb24(*bg), f;
+	int i;
+	Color tmp;
+	XRenderColor rc;
+
+	if (*bg != &dc.col[defaultbg] &&
+	    (c == 0x3a3a3a || c == 0x444444 || c == 0x4e4e4e)) {
+		XftColorAllocName(xw.dpy, xw.vis, xw.cmap, lightprompt, &tmp);
+		*bg = mkcolor(adjbg, tmp.color);
+		if (rgb24(*fg) == c) {
+			*fg = *bg;
+			return;
+		}
+	}
+
+	f = rgb24(*fg);
+	if (*fg == *bg || f == rgb24(*bg) || f == 0x000080)
+		return;
+	/* White stays white where it is readable (on navy, say). */
+	if (f == 0xffffff && luminance(*bg) < 0.12)
+		return;
+
+	if (fgink) {
+		if ((i = inkindex(*fg)) < 0)
+			rc = (*fg)->color;
+		else
+			rc = dc.col[i].color;
+	} else if (!IS_TRUECOL(basefg) && BETWEEN(basefg, 1, 15)) {
+		rc = (*fg)->color;
+	} else {
+		return;
+	}
+
+	if (luminance(*bg) < 0.12) {
+		rc.red = 0x7777 + rc.red / 2;
+		rc.green = 0x7777 + rc.green / 2;
+		rc.blue = 0x7777 + rc.blue / 2;
+	} else if (!fgink) {
+		return;
+	}
+	*fg = mkcolor(inkfg, rc);
+}
+
 void
 xdrawglyphfontspecs(const XftGlyphFontSpec *specs, Glyph base, int len, int x, int y)
 {
@@ -1565,8 +1699,11 @@ xdrawglyphfontspecs(const XftGlyphFontSpec *specs, Glyph base, int len, int x, i
 	int winx = borderpx + x * win.cw, winy = borderpx + y * win.ch,
 	    width = charlen * win.cw;
 	Color *fg, *bg, *temp, revfg, revbg, truefg, truebg;
+	Color adjfg, adjbg, inkfg;
 	XRenderColor colfg, colbg;
 	XRectangle r;
+	int fgink, bgink, t;
+	unsigned int c;
 
 	/* Fallback on color display for attributes not supported by the font */
 	if (base.mode & ATTR_ITALIC && base.mode & ATTR_BOLD) {
@@ -1597,6 +1734,43 @@ xdrawglyphfontspecs(const XftGlyphFontSpec *specs, Glyph base, int len, int x, i
 		bg = &truebg;
 	} else {
 		bg = &dc.col[base.bg];
+	}
+
+	/* Colors a program chose itself, which light mode may remap */
+	fgink = IS_TRUECOL(base.fg) || BETWEEN(base.fg, 16, 255);
+	bgink = IS_TRUECOL(base.bg) || BETWEEN(base.bg, 16, 255);
+
+	/*
+	 * Codex paints its prompt and history on e4e4e4/f4f4f4 or eeeeee/f9f9f9
+	 * (picked from the terminal background it detected). Use the light
+	 * prompt color, or 238/239 in dark mode. Text that matched the old
+	 * background follows it; in dark mode text that would be unreadable on
+	 * the new one falls back to the default foreground.
+	 */
+	if (base.bg != defaultbg && !IS_SET(MODE_REVERSE)) {
+		c = rgb24(bg);
+		t = (c == 0xe4e4e4 || c == 0xf4f4f4) ? 238 :
+		    (c == 0xeeeeee || c == 0xf9f9f9) ? 239 : 0;
+		if (t) {
+			if (lightmode) {
+				XRenderColor pc;
+				Color tmp;
+				XftColorAllocName(xw.dpy, xw.vis, xw.cmap, lightprompt, &tmp);
+				pc = tmp.color;
+				bg = mkcolor(&adjbg, pc);
+			} else {
+				bg = mkcolor(&adjbg, dc.col[t].color);
+			}
+			bgink = 0;
+			if (rgb24(fg) == c) {
+				fg = bg;
+				fgink = 0;
+			} else if (!lightmode &&
+			    luminance(fg) + 0.05 < 4.5 * (luminance(bg) + 0.05)) {
+				fg = &dc.col[defaultfg];
+				fgink = 0;
+			}
+		}
 	}
 
 	/* Change basic system colors [0-7] to bright system colors [8-15] */
@@ -1642,6 +1816,9 @@ xdrawglyphfontspecs(const XftGlyphFontSpec *specs, Glyph base, int len, int x, i
 		temp = fg;
 		fg = bg;
 		bg = temp;
+		t = fgink;
+		fgink = bgink;
+		bgink = t;
 	}
 
 	if (base.mode & ATTR_BLINK && win.mode & MODE_BLINK)
@@ -1649,6 +1826,9 @@ xdrawglyphfontspecs(const XftGlyphFontSpec *specs, Glyph base, int len, int x, i
 
 	if (base.mode & ATTR_INVISIBLE)
 		fg = bg;
+
+	if (lightmode && !IS_SET(MODE_REVERSE))
+		lightadjust(&fg, &bg, fgink, base.fg, &adjfg, &adjbg, &inkfg);
 
 	/* Intelligent cleaning up of the borders. */
 	if (x == 0) {
@@ -2428,6 +2608,10 @@ run:
 		die("Can't open display\n");
 
 	config_init();
+	darkalpha = alpha;
+	if (lightmode && !opt_alpha)
+		alpha = lightalpha;
+	setpalette();
 	cols = MAX(cols, 1);
 	rows = MAX(rows, 1);
 	defaultbg = MAX(LEN(colorname), 256);

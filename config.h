@@ -111,30 +111,41 @@ float alpha = 0.8;
 float alphaOffset = 0.0;
 float alphaUnfocus;
 
-/* Terminal colors (16 first used in escape sequence) */
+/*
+ * Two palettes; Alt+Shift+L flips the current window between them. Light is
+ * the default and opaque, dark is Gruvbox at the alpha above. Entries 0-15
+ * are the ANSI colors, then cursor, reverse cursor, background, foreground.
+ * In light mode x.c also folds other programs' hard-coded colors onto these
+ * inks (see lightadjust() in x.c).
+ */
+int lightmode = 1;
+float lightalpha = 1.0;
+static const char *lightcolors[] = {
+	"#f5eaf5", "#752e39", "#244b2c", "#163622",
+	"#5c337f", "#682f56", "#364946", "#493f47",
+	"#493f47", "#752e39", "#244b2c", "#163622",
+	"#5c337f", "#682f56", "#364946", "#493f47",
+	"#493f47", "#f5eaf5", "#f5eaf5", "#493f47",
+};
+static const char *darkcolors[] = {
+	"#282828", "#cc241d", "#98971a", "#d79921", /* hard contrast: #1d2021 / soft contrast: #32302f */
+	"#458588", "#b16286", "#689d6a", "#a89984",
+	"#928374", "#fb4934", "#b8bb26", "#fabd2f",
+	"#83a598", "#d3869b", "#8ec07c", "#ebdbb2",
+	"#add8e6", "#555555", "#282828", "#ebdbb2",
+};
+/* Background Codex and Claude Code prompts get in light mode */
+static const char *lightprompt = "#e8dce8";
+
+/* Terminal colors (16 first used in escape sequence); filled from the
+ * palette above at startup. */
 static const char *colorname[] = {
-	"#282828", /* hard contrast: #1d2021 / soft contrast: #32302f */
-	"#cc241d",
-	"#98971a",
-	"#d79921",
-	"#458588",
-	"#b16286",
-	"#689d6a",
-	"#a89984",
-	"#928374",
-	"#fb4934",
-	"#b8bb26",
-	"#fabd2f",
-	"#83a598",
-	"#d3869b",
-	"#8ec07c",
-	"#ebdbb2",
 	[255] = 0,
 	/* more colors can be added after 255 to use with DefaultXX */
-	"#add8e6", /* 256 -> cursor */
-	"#555555", /* 257 -> rev cursor*/
-	"#282828", /* 258 -> bg */
-	"#ebdbb2", /* 259 -> fg */
+	NULL, /* 256 -> cursor */
+	NULL, /* 257 -> rev cursor*/
+	NULL, /* 258 -> bg */
+	NULL, /* 259 -> fg */
 };
 
 /*
@@ -265,6 +276,7 @@ static Shortcut shortcuts[] = {
 	 * handled by tmux now (~/.config/tmux/tmux.conf), which owns the history. */
 	{ MODKEY,		XK_s,		changealpha,	{.f = -0.05} },
 	{ MODKEY,		XK_a,		changealpha,	{.f = +0.05} },
+	{ TERMMOD,              XK_L,           togglelight,    {.i =  0} },
 	{ TERMMOD,              XK_Up,          zoom,           {.f = +1} },
 	{ TERMMOD,              XK_Down,        zoom,           {.f = -1} },
 	{ TERMMOD,              XK_K,           zoom,           {.f = +1} },
